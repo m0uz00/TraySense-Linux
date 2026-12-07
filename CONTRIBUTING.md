@@ -1,6 +1,6 @@
 # Contributing to TraySense
 
-Thanks for taking the time to improve TraySense. This repository contains a small C backend and three independent desktop frontends.
+Thanks for taking the time to improve TraySense. This repository contains a small C backend and four independent desktop frontends.
 
 ## Before you start
 
@@ -15,7 +15,8 @@ Thanks for taking the time to improve TraySense. This repository contains a smal
 - KDE Plasma 6 for the KDE applet
 - GNOME Shell 45–51 and `gnome-extensions` for the GNOME extension
 - XFCE 4.20 with `xfce4-genmon-plugin` for the XFCE implementation
-- `python3` only for the XFCE GenMon script
+- Waybar 0.16 or newer and a Nerd Font patched font for the Waybar module
+- `python3` only for the XFCE GenMon script and the Waybar custom module
 - `qmllint` and Node.js are useful for syntax checks
 
 The C backend has no external library dependencies. NVIDIA support is loaded at runtime with `dlopen`; do not add a link-time NVML dependency.
@@ -47,6 +48,7 @@ Run the backend directly:
 | `src/kde/` | Plasma 6 applet |
 | `src/gnome/` | GNOME Shell extension |
 | `src/xfce/` | XFCE GenMon script and icons |
+| `src/waybar/` | Waybar custom module script and definition |
 | `src/icons/` | Canonical SVG assets and base templates |
 
 ## Backend guidelines
@@ -71,7 +73,7 @@ Each tray should:
 2. Support `TRAYSENSE_BIN` as an override, falling back to `TraySense` in `PATH`.
 3. Parse the `key: value` lines and tolerate unknown/extra keys.
 4. Avoid redundant updates; compare formatted values where practical.
-5. Keep the metric order CPU, RAM, GPU/VRAM, SSD and draw the values next to the SVG icons.
+5. Keep the metric order CPU, RAM, GPU/VRAM, SSD and draw the values next to the icons (Waybar uses Nerd Font glyphs instead of SVG).
 
 ### KDE Plasma
 
@@ -106,16 +108,29 @@ journalctl --user -b -g traysense
 - Keep the script self-contained and Python 3 standard-library only.
 - Validate the script with `python3 -m py_compile src/xfce/traysense-genmon.py` and run it directly to check its XML output.
 
+### Waybar
+
+- The frontend is `src/waybar/traysense-waybar.py`, loaded by the module definition in `src/waybar/traysense.jsonc` as `custom/traysense`.
+- Keep `return-type` set to `json` and print exactly one compact JSON object on one line. Do not write to stdout from debug code.
+- Keep Pango markup enabled with `"escape": false`. Let normal values inherit the theme foreground; only glyphs and heat warnings should carry a color.
+- Separate tooltip lines with `\r`, which Waybar converts to newlines.
+- Use Nerd Font glyphs with a plain-label fallback (`--no-icons` or `TRAYSENSE_NO_ICONS=1`); do not embed the repository SVGs.
+- Always exit 0, even when the backend is missing or fails, so Waybar does not restart the module continuously.
+- Validate with `python3 -m py_compile src/waybar/traysense-waybar.py` and run it directly to inspect its JSON output.
+
 ## Adding a metric
 
 1. Add the reader to the relevant C module and declaration to its header.
 2. Add the getter call to `printSample` in `src/bin/main.c` with a new stable key.
-3. Add parsing and display to all three frontends:
+3. Add parsing and display to all four frontends:
    - `src/kde/contents/ui/main.qml`
    - `src/gnome/extension.js`
    - `src/xfce/traysense-genmon.py`
+   - `src/waybar/traysense-waybar.py`
 4. Add or select an SVG icon if the metric needs a new glyph.
 5. Update `README.md` and verify against the real source (`free`, `df`, `nvidia-smi`, hwmon).
+
+The Waybar frontend already forwards keys it does not recognise to the tooltip, so a new backend metric appears there without changes; add it to the text layout only when it belongs in the bar.
 
 ## Icon assets
 
@@ -142,6 +157,7 @@ journalctl --user -b -g traysense
 - `qmllint src/kde/contents/ui/*.qml` passes.
 - GNOME `extension.js` passes the Node syntax check.
 - XFCE script compiles and its output loads as an SVG (`rsvg-convert` or GenMon).
+- Waybar script compiles, emits one valid JSON line, and renders in `custom/traysense`.
 - Mention which desktop(s) and versions you tested in the pull request.
 
 ## Reporting bugs

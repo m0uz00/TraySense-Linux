@@ -1,12 +1,12 @@
 # TraySense
 
-Linux system monitor with tray implementations for KDE Plasma, GNOME Shell, and XFCE.
+Linux system monitor with tray implementations for KDE Plasma, GNOME Shell, XFCE and Waybar (Hyprland/Sway).
 
 ```
 [cpu] 12% 54°   [ram] 61%   [gpu] 4% 44° VRAM 6%   [ssd] 38°
 ```
 
-KDE, GNOME, and XFCE replace the bracketed labels with SVG metric icons and draw the values next to them.
+KDE, GNOME and XFCE replace the bracketed labels with SVG metric icons and draw the values next to them. Waybar uses Nerd Font glyphs instead, because the bar cannot inline the SVG assets.
 
 ## Architecture
 
@@ -15,6 +15,7 @@ src/bin/           C backend (polls /proc, sysfs, hwmon, NVML)
 src/kde/           Plasma 6 applet
 src/gnome/         GNOME Shell extension
 src/xfce/          XFCE GenMon script + icons
+src/waybar/        Waybar custom module script
 src/icons/         canonical SVG assets
 include/           C headers
 ```
@@ -164,6 +165,52 @@ xfce4-panel --disable-wm-check &
 
 Replace `plugin-N` with the actual ID.
 
+## Waybar (Hyprland/Sway)
+
+Waybar 0.16 or newer displays TraySense as a custom module. The module runs `TraySense --once` through `src/waybar/traysense-waybar.py` once per second and returns one JSON object with Pango-markup text and a multiline tooltip.
+
+Build the backend first (`make release`), then install the module definition and add `custom/traysense` to the bar layout. For HyDE:
+
+```
+mkdir -p ~/.config/waybar/modules
+ln -sfn "$PWD/src/waybar/traysense.jsonc" ~/.config/waybar/modules/traysense.jsonc
+```
+
+HyDE already includes `$XDG_CONFIG_HOME/waybar/modules/*json*`. Add `custom/traysense` to a group in `~/.config/waybar/config.jsonc`, replacing the native `cpu` and `memory` modules in `group/pill#left1` if you do not want duplicate readings, then reload:
+
+```
+killall waybar && (waybar & disown)
+```
+
+For a plain Waybar setup, merge `src/waybar/traysense.jsonc` into your config and add `custom/traysense` to `modules-left`, `modules-center` or `modules-right`. The checked-in `exec` path assumes the repository is at `~/Coding/TraySense-Linux`; edit it when the clone lives elsewhere.
+
+The bar shows the same four groups as the other trays:
+
+```
+󰍛 12% 54°  󰘚 61%  󰢹 4% 44° VRAM 6%  󰋊 38°
+```
+
+The tooltip adds Disk usage and any extra backend keys:
+
+```
+CPU: 12% 54°
+RAM: 61%
+GPU: 4% 44°
+VRAM: 6%
+SSD: 38°
+Disk: 51%
+```
+
+The module uses Nerd Font glyphs, so the bar font must be a patched font such as JetBrainsMono Nerd Font. Run the script with `--no-icons` or set `TRAYSENSE_NO_ICONS=1` to use plain `CPU`/`RAM`/`GPU`/`SSD` labels. The script accepts `TRAYSENSE_BIN` and otherwise finds `TraySense` in `PATH`, the repository `build/TraySense`, or `~/.local/bin/TraySense`, matching the XFCE frontend.
+
+Manual refresh uses the configured signal:
+
+```
+pkill -RTMIN+10 waybar
+```
+
+Set `"interval"` in the module definition to 2–5 seconds to reduce how often NVML is initialised.
+
 ## Icons
 
 All icons are SVG with a 16×16 view box:
@@ -186,7 +233,7 @@ SSD temperature uses the RAM shape in the KDE and GNOME groups, matching the Win
 ## Performance
 
 - Backend RSS is about 2 MiB without NVML; loading NVML adds the NVIDIA driver's mappings, around 27 MiB total.
-- The loop mode polls every 100 ms. Tray implementations call `--once` once per second, so CPU, RAM, disk, and sensor reads are cheap.
+- The loop mode polls every 100 ms. The KDE, GNOME, XFCE and Waybar implementations call `--once` once per second, so CPU, RAM, disk, and sensor reads are cheap.
 - Each `--once` that touches the GPU pays the NVML initialization cost once per process. A long-lived backend stream would remove that; the current implementations trade it for simple, isolated polling.
 - No Cairo, PNG generation, or runtime icon tinting.
 

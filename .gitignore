@@ -55,3 +55,7 @@ dkms.conf
 *.dwo
 
 build/*
+
+# Python bytecode
+__pycache__/
+*.pyc
