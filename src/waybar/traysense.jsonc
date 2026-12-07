@@ -7,5 +7,53 @@
         "interval": 1,
         "tooltip": true,
         "signal": 10
+    },
+    "custom/traysense-cpu": {
+        "exec": "python3 $HOME/Coding/TraySense-Linux/src/waybar/traysense-waybar.py --part cpu",
+        "return-type": "json",
+        "format": "{}",
+        "escape": false,
+        "interval": 1,
+        "tooltip": true,
+        "signal": 10,
+        "image-path": "/tmp/traysense-waybar/cpu.svg",
+        "icon-size": 16,
+        "icon-spacing": 3
+    },
+    "custom/traysense-ram": {
+        "exec": "python3 $HOME/Coding/TraySense-Linux/src/waybar/traysense-waybar.py --part ram",
+        "return-type": "json",
+        "format": "{}",
+        "escape": false,
+        "interval": 1,
+        "tooltip": true,
+        "signal": 10,
+        "image-path": "/tmp/traysense-waybar/ram.svg",
+        "icon-size": 16,
+        "icon-spacing": 3
+    },
+    "custom/traysense-gpu": {
+        "exec": "python3 $HOME/Coding/TraySense-Linux/src/waybar/traysense-waybar.py --part gpu",
+        "return-type": "json",
+        "format": "{}",
+        "escape": false,
+        "interval": 1,
+        "tooltip": true,
+        "signal": 10,
+        "image-path": "/tmp/traysense-waybar/gpu.svg",
+        "icon-size": 16,
+        "icon-spacing": 3
+    },
+    "custom/traysense-ssd": {
+        "exec": "python3 $HOME/Coding/TraySense-Linux/src/waybar/traysense-waybar.py --part ssd",
+        "return-type": "json",
+        "format": "{}",
+        "escape": false,
+        "interval": 1,
+        "tooltip": true,
+        "signal": 10,
+        "image-path": "/tmp/traysense-waybar/ssd.svg",
+        "icon-size": 16,
+        "icon-spacing": 3
     }
 }

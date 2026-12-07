@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 import argparse
+import fcntl
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 GLYPHS = {
@@ -48,6 +50,12 @@ KNOWN_KEYS = (
 )
 
 NUMBER = re.compile(r"^-?\d+(?:[.,]\d+)?")
+
+STATE_DIR = Path("/tmp/traysense-waybar")
+CACHE_FILE = STATE_DIR / "sample.json"
+LOCK_FILE = STATE_DIR / "sample.lock"
+CACHE_TTL = 0.9
+ICON_SOURCE = Path(__file__).resolve().parents[2] / "src" / "icons"
 
 
 def find_binary():
@@ -100,6 +108,119 @@ def read_metrics(binary):
         values[key] = float(match.group().replace(",", ".")) if match else -1.0
         raw[key] = value
     return values, raw
+
+
+def ensure_state_dir():
+    try:
+        STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        stat = STATE_DIR.stat()
+        if stat.st_uid != os.getuid():
+            return None
+        if stat.st_mode & 0o077:
+            os.chmod(STATE_DIR, 0o700)
+    except OSError:
+        return None
+    return STATE_DIR
+
+
+def install_icon(name, source_name):
+    source = ICON_SOURCE / (source_name + ".svg")
+    target = STATE_DIR / (name + ".svg")
+    try:
+        data = source.read_bytes()
+    except OSError:
+        return
+    try:
+        if target.is_file() and target.read_bytes() == data:
+            return
+        temporary = STATE_DIR / ("." + name + "." + str(os.getpid()) + ".tmp")
+        temporary.write_bytes(data)
+        os.replace(temporary, target)
+    except OSError:
+        pass
+
+
+def ssd_icon_name(value):
+    if value < 0:
+        return "disk-gray"
+    for index, (limit, _color) in enumerate(SSD_HEAT):
+        if value < limit:
+            return "disk-hot-%d" % index
+    return "disk-hot-4"
+
+
+def update_icons(values):
+    if ensure_state_dir() is None:
+        return
+    install_icon(
+        "cpu", "cpu-blue" if values.get("CPU", -1.0) >= 0 else "cpu-gray")
+    install_icon(
+        "ram", "ram-purple" if values.get("RAM", -1.0) >= 0 else "ram-gray")
+    install_icon(
+        "gpu", "gpu-green" if values.get("GPU usage", -1.0) >= 0 else "gpu-gray")
+    install_icon("ssd", ssd_icon_name(values.get("SSD temp", -1.0)))
+
+
+def load_cache(binary):
+    try:
+        data = json.loads(CACHE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not data.get("time"):
+        return None
+    if data.get("binary") != str(binary):
+        return None
+    if time.time() - data["time"] > CACHE_TTL:
+        return None
+    if not data.get("ok"):
+        return {"ok": False}
+    values = data.get("values")
+    raw = data.get("raw")
+    if not isinstance(values, dict) or not isinstance(raw, dict):
+        return None
+    return {"ok": True, "values": values, "raw": raw}
+
+
+def save_cache(sample, binary):
+    payload = {
+        "time": time.time(),
+        "ok": sample is not None,
+        "binary": str(binary),
+    }
+    if sample is not None:
+        payload["values"], payload["raw"] = sample
+    try:
+        temporary = STATE_DIR / (".sample." + str(os.getpid()) + ".tmp")
+        temporary.write_text(
+            json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        os.replace(temporary, CACHE_FILE)
+    except OSError:
+        pass
+
+
+def cached_sample(binary):
+    if ensure_state_dir() is None:
+        return read_metrics(binary)
+
+    cached = load_cache(binary)
+    if cached is not None:
+        if not cached["ok"]:
+            return None
+        return cached["values"], cached["raw"]
+
+    try:
+        with open(LOCK_FILE, "a+", encoding="utf-8") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            cached = load_cache(binary)
+            if cached is not None:
+                if not cached["ok"]:
+                    return None
+                return cached["values"], cached["raw"]
+            sample = read_metrics(binary)
+            save_cache(sample, binary)
+            return sample
+    except OSError:
+        return read_metrics(binary)
 
 
 def percent(value):
@@ -197,6 +318,26 @@ def build_text(values, icons):
     return "  ".join(groups)
 
 
+def build_part_text(values, part):
+    if part == "cpu":
+        return "%s %s" % (
+            percent(values.get("CPU", -1.0)),
+            temp_span(values.get("CPU temp", -1.0), False),
+        )
+    if part == "ram":
+        return percent(values.get("RAM", -1.0))
+    if part == "gpu":
+        vram_text = percent(values.get("VRAM", -1.0))
+        if values.get("VRAM", -1.0) >= 0:
+            vram_text = span(vram_text, VRAM_COLOR)
+        return "%s %s VRAM %s" % (
+            percent(values.get("GPU usage", -1.0)),
+            temp_span(values.get("GPU temp", -1.0), False),
+            vram_text,
+        )
+    return temp_span(values.get("SSD temp", -1.0), True)
+
+
 def build_alt(values):
     cpu = values.get("CPU", -1.0)
     cpu_temp = values.get("CPU temp", -1.0)
@@ -242,8 +383,10 @@ def build_tooltip(values, raw):
     return "\r".join(lines)
 
 
-def build_classes(values):
+def build_classes(values, part=None):
     classes = ["traysense"]
+    if part:
+        classes.append(part)
     if not values:
         classes.extend(("error", "unavailable"))
         return classes
@@ -282,16 +425,21 @@ def emit(payload):
     return 0
 
 
-def error_payload(detail):
+def error_payload(detail, part=None):
+    text = "TraySense: --" if part in (None, "cpu") else "--"
+    classes = ["traysense"]
+    if part:
+        classes.append(part)
+    classes.extend(("error", "unavailable"))
     return {
-        "text": "TraySense: --",
-        "alt": "TraySense: --",
+        "text": text,
+        "alt": text,
         "tooltip": "\r".join((
             "TraySense: binary not found or failed",
             detail,
             "Set TRAYSENSE_BIN to the backend path.",
         )),
-        "class": ["traysense", "error", "unavailable"],
+        "class": classes,
     }
 
 
@@ -299,6 +447,9 @@ def main():
     parser = argparse.ArgumentParser(add_help=True)
     parser.add_argument("--no-icons", action="store_true")
     parser.add_argument("--debug", action="store_true")
+    parser.add_argument(
+        "--part", choices=("cpu", "ram", "gpu", "ssd"),
+        help="emit one metric group for the official-icon layout")
     opts = parser.parse_args()
 
     try:
@@ -307,6 +458,34 @@ def main():
         pass
 
     binary = find_binary()
+    if opts.part:
+        if binary is None:
+            update_icons({})
+            if opts.debug:
+                sys.stderr.write("traysense: no backend binary found\n")
+            return emit(error_payload(
+                "No executable TraySense was found.", opts.part))
+
+        sample = cached_sample(binary)
+        if sample is None:
+            update_icons({})
+            if opts.debug:
+                sys.stderr.write("traysense: backend failed: %s\n" % binary)
+            return emit(error_payload(
+                "Backend failed: %s" % binary, opts.part))
+
+        values, raw = sample
+        update_icons(values)
+        if opts.debug:
+            sys.stderr.write(json.dumps(
+                {"part": opts.part, "values": values}, ensure_ascii=False) + "\n")
+        return emit({
+            "text": build_part_text(values, opts.part),
+            "alt": build_alt(values),
+            "tooltip": build_tooltip(values, raw),
+            "class": build_classes(values, opts.part),
+        })
+
     if binary is None:
         if opts.debug:
             sys.stderr.write("traysense: no backend binary found\n")
